@@ -23,6 +23,9 @@
 #include "pair_mliap_kokkos.h"
 #include "atom_masks.h"
 #include "kokkos.h"
+#include "kspace.h"
+#include "force.h"
+
 
 /* ---------------------------------------------------------------------- */
 
@@ -45,6 +48,7 @@ template<class DeviceType>
 MLIAPDataKokkos<DeviceType>::~MLIAPDataKokkos() {
   memoryKK->destroy_kokkos(k_gradforce,gradforce);
   memoryKK->destroy_kokkos(k_betas,betas);
+  memoryKK->destroy_kokkos(k_charge_betas,charge_betas);
   memoryKK->destroy_kokkos(k_descriptors,descriptors);
   memoryKK->destroy_kokkos(k_eatoms,eatoms);
   memoryKK->destroy_kokkos(k_gamma_row_index,gamma_row_index);
@@ -78,17 +82,15 @@ void MLIAPDataKokkos<DeviceType>::generate_neighdata(class NeighList *list_in, i
     memoryKK->destroy_kokkos(k_elems,elems);
     memoryKK->create_kokkos(k_elems, elems, nmax, "mliap_data:elems");  }
 
-  // clear gradforce and elems arrays
-
   int nall = atom->nlocal + atom->nghost;
   nlocal = atom->nlocal;
   ntotal = nall;
-  if (gradgradflag > -1){
+  if (gradgradflag > -1) {
     auto d_gradforce = k_gradforce.template view<DeviceType>();
     Kokkos::deep_copy(d_gradforce, 0.);
   }
   auto d_elems = k_elems.template view<DeviceType>();
-  Kokkos::deep_copy(d_elems, 0.);
+  // zero removed: elems fully overwritten below via map[itype] for all nmax (dead D->D)
 
   // grow arrays if necessary
 
@@ -96,6 +98,8 @@ void MLIAPDataKokkos<DeviceType>::generate_neighdata(class NeighList *list_in, i
   if (nlistatoms_max < nlistatoms) {
     memoryKK->destroy_kokkos(k_betas,betas);
     memoryKK->create_kokkos(k_betas, betas, nlistatoms, ndescriptors, "mliap_data:betas");
+    memoryKK->destroy_kokkos(k_charge_betas,charge_betas);
+    memoryKK->create_kokkos(k_charge_betas, charge_betas, nlistatoms, ndescriptors, "mliap_data:charge_betas");
     memoryKK->destroy_kokkos(k_descriptors,descriptors);
     memoryKK->create_kokkos(k_descriptors, descriptors, nlistatoms, ndescriptors, "mliap_data:descriptors");
     memoryKK->destroy_kokkos(k_eatoms,eatoms);
@@ -188,7 +192,10 @@ void MLIAPDataKokkos<DeviceType>::generate_neighdata(class NeighList *list_in, i
     d_elems(i) = map(itype);
   });
 
-  modified(execution_space, NUMNEIGHS_MASK | IATOMS_MASK | IELEMS_MASK | ELEMS_MASK | JATOMS_MASK | PAIR_I_MASK | JELEMS_MASK | RIJ_MASK | IJ_MASK );
+  modified(execution_space,
+           NUMNEIGHS_MASK | IATOMS_MASK | IELEMS_MASK | ELEMS_MASK | JATOMS_MASK | PAIR_I_MASK |
+               JELEMS_MASK | RIJ_MASK | IJ_MASK,
+           true);
   eflag = eflag_in;
   vflag = vflag_in;
 }
@@ -222,8 +229,7 @@ void MLIAPDataKokkos<DeviceType>::grow_neigharrays() {
 
   auto x = atomKK->k_x.view<DeviceType>();
   auto type = atomKK->k_type.view<DeviceType>();
-  auto d_cutsq=k_pairmliap->k_cutsq.template view<DeviceType>();
-  auto h_cutsq=k_pairmliap->k_cutsq.view_host();
+  auto d_cutsq = k_pairmliap->k_cutsq.template view<DeviceType>();
   auto d_numneighs = k_numneighs.template view<DeviceType>();
   Kokkos::parallel_reduce(Kokkos::RangePolicy<DeviceType>(0,natomneigh), KOKKOS_LAMBDA (int ii, int &contrib) {
     const int i = d_ilist[ii];
@@ -247,7 +253,7 @@ void MLIAPDataKokkos<DeviceType>::grow_neigharrays() {
     d_numneighs(ii) = count;
     contrib += count;
   }, npairs);
-  modified(execution_space, NUMNEIGHS_MASK);
+  modified(execution_space, NUMNEIGHS_MASK, true);
 
   if (nneigh_max < npairs) {
     memoryKK->destroy_kokkos(k_jatoms,jatoms);
@@ -280,6 +286,7 @@ void MLIAPDataKokkos<DeviceType>::modified(ExecutionSpace space, uint64_t mask, 
     if (mask & ELEMS_MASK       ) k_elems          .modify_device();
     if (mask & IJ_MASK          ) k_ij             .modify_device();
     if (mask & BETAS_MASK       ) k_betas          .modify_device();
+    if (mask & CHARGE_BETAS_MASK ) k_charge_betas    .modify_device();
     if (mask & DESCRIPTORS_MASK ) k_descriptors    .modify_device();
     if (mask & EATOMS_MASK      ) k_eatoms         .modify_device();
     if (mask & RIJ_MASK         ) k_rij            .modify_device();
@@ -300,6 +307,7 @@ void MLIAPDataKokkos<DeviceType>::modified(ExecutionSpace space, uint64_t mask, 
     if (mask & ELEMS_MASK       ) k_elems          .modify_host();
     if (mask & IJ_MASK          ) k_ij             .modify_host();
     if (mask & BETAS_MASK       ) k_betas          .modify_host();
+    if (mask & CHARGE_BETAS_MASK ) k_charge_betas    .modify_host();
     if (mask & DESCRIPTORS_MASK ) k_descriptors    .modify_host();
     if (mask & EATOMS_MASK      ) k_eatoms         .modify_host();
     if (mask & RIJ_MASK         ) k_rij            .modify_host();
@@ -328,6 +336,7 @@ void MLIAPDataKokkos<DeviceType>::sync(ExecutionSpace space, uint64_t mask, bool
     if (mask & ELEMS_MASK       ) k_elems          .sync_device();
     if (mask & IJ_MASK          ) k_ij             .sync_device();
     if (mask & BETAS_MASK       ) k_betas          .sync_device();
+    if (mask & CHARGE_BETAS_MASK ) k_charge_betas    .sync_device();
     if (mask & DESCRIPTORS_MASK ) k_descriptors    .sync_device();
     if (mask & EATOMS_MASK      ) k_eatoms         .sync_device();
     if (mask & RIJ_MASK         ) k_rij            .sync_device();
@@ -347,6 +356,7 @@ void MLIAPDataKokkos<DeviceType>::sync(ExecutionSpace space, uint64_t mask, bool
     if (mask & ELEMS_MASK       ) k_elems          .sync_host();
     if (mask & IJ_MASK          ) k_ij             .sync_host();
     if (mask & BETAS_MASK       ) k_betas          .sync_host();
+    if (mask & CHARGE_BETAS_MASK ) k_charge_betas    .sync_host();
     if (mask & DESCRIPTORS_MASK ) k_descriptors    .sync_host();
     if (mask & EATOMS_MASK      ) k_eatoms         .sync_host();
     if (mask & RIJ_MASK         ) k_rij            .sync_host();
@@ -356,6 +366,50 @@ void MLIAPDataKokkos<DeviceType>::sync(ExecutionSpace space, uint64_t mask, bool
     if (mask & GAMMA_MASK_MASK  ) k_gamma          .sync_host();
     if (mask & GAMMA_ROW_MASK   ) k_gamma_row_index.sync_host();
     if (mask & GAMMA_COL_MASK   ) k_gamma_col_index.sync_host();
+  }
+}
+
+template <class DeviceType>
+double *MLIAPDataKokkos<DeviceType>::get_charges()
+{
+  AtomKokkos *atomKK = (AtomKokkos *) atom;
+  return atomKK->k_q.view<DeviceType>().data();
+}
+
+template <class DeviceType>
+void MLIAPDataKokkos<DeviceType>::update_charges()
+{
+  AtomKokkos *atomKK = (AtomKokkos *) atom;
+  // GPU-resident path: if we are executing on Device (SYCL) and the model
+  // wrote charges directly to Device USM (dpnp), keep q on Device.
+  // Host path is retained for non-Kokkos or host execution.
+  if (execution_space == Device) {
+    auto d_q = atomKK->k_q.template view<DeviceType>();
+    const int n = nlistatoms;
+    double loc_sum = 0.0;
+    if (n > 0) {
+      Kokkos::parallel_reduce("MLIAPDataKokkos::qsum",
+        Kokkos::RangePolicy<DeviceType>(0, n),
+        KOKKOS_LAMBDA(const int i, double &sum) { sum += d_q(i); }, loc_sum);
+      Kokkos::fence();
+    }
+    double loc[2] = {loc_sum, (double)n};
+    double tot[2];
+    MPI_Allreduce(loc, tot, 2, MPI_DOUBLE, MPI_SUM, world);
+    const double qbar = (tot[1] > 0.0) ? tot[0] / tot[1] : 0.0;
+    if (n > 0) {
+      Kokkos::parallel_for("MLIAPDataKokkos::neutralize",
+        Kokkos::RangePolicy<DeviceType>(0, n),
+        KOKKOS_LAMBDA(const int i) { d_q(i) -= qbar; });
+    }
+    atomKK->modified(Device, Q_MASK);
+    if (force->kspace) force->kspace->qsum_qsq(1);
+  } else {
+    atomKK->modified(execution_space, Q_MASK);
+    atomKK->sync(Host, Q_MASK);
+    neutralize_charges(atomKK->k_q.view_hostkk().data(), nlistatoms);
+    atomKK->modified(Host, Q_MASK);
+    if (force->kspace) force->kspace->qsum_qsq(1);
   }
 }
 
