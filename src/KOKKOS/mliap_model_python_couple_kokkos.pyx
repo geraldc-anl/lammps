@@ -151,7 +151,7 @@ class _USMArrayInterface:
     def __init__(self, interface):
         self.__sycl_usm_array_interface__ = interface
 
-cdef create_array(void *pointer, shape, is_int, q=None):
+cdef create_array(void *pointer, shape, is_int, q=None, readonly=False):
     size=1
     for i in shape:
         size = size*i
@@ -169,7 +169,7 @@ cdef create_array(void *pointer, shape, is_int, q=None):
         # Wrap the raw pointer as unowned USM memory
         mem = dpmem.as_usm_memory(
             _USMArrayInterface({
-                "data": (int(<uintptr_t> pointer), True),
+                "data": (int(<uintptr_t> pointer), bool(readonly)),
                 "shape": shape,
                 "strides": None,
                 "typestr": "<i4" if is_int else "<f8",
@@ -213,10 +213,11 @@ cdef public void MLIAPPYKokkos_compute_gradients(MLIAPModelPythonKokkosDevice * 
     else:
         q = None
     # Make arrays from raw Kokkos/device pointers.
-    elem_cp = create_array(data.ielems, (n_a,), True, q)
+    # Inputs are read-only; outputs (eatoms, betas, charges, charge_betas) are written by the model.
+    elem_cp = create_array(data.ielems, (n_a,), True, q, True)
     en_cp   = create_array(data.eatoms, (n_a,), False, q)
     beta_cp = create_array(data.betas, (n_a, n_d), False, q)
-    desc_cp = create_array(data.descriptors, (n_a, n_d), False, q)
+    desc_cp = create_array(data.descriptors, (n_a, n_d), False, q, True)
     charges_cp = create_array(data.charges, (n_a,), False, q)
     charge_beta_cp = create_array(data.charge_betas, (n_a, n_d), False, q)
 
