@@ -109,11 +109,10 @@ class PPPMKokkos : public PPPM, public KokkosBaseFFT {
   void init() override;
   void setup() override;
   void compute(int, int) override;
+  void *extract(const char *) override;
   int timing_1d(int, double &) override;
   int timing_3d(int, double &) override;
   double memory_usage() override;
-
-  typename AT::t_double_1d get_phi() const { return d_phi; }
 
 // NOLINTNEXTLINE
   KOKKOS_INLINE_FUNCTION

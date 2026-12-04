@@ -380,10 +380,29 @@ template <class DeviceType>
 void MLIAPDataKokkos<DeviceType>::update_charges()
 {
   AtomKokkos *atomKK = (AtomKokkos *) atom;
-  atomKK->modified(execution_space, Q_MASK);
-  atomKK->sync(Host, Q_MASK);
-  if (force->kspace)
-    force->kspace->qsum_qsq(1);
+  const int n = nlistatoms;
+
+  // the model wrote raw charges; make them neutral over the whole system (collective)
+  if (execution_space == Device) {
+    // device-resident: neutralize the device copy of q, with no host round trip
+    auto d_q = atomKK->k_q.template view<DeviceType>();
+    double qsum = 0.0;
+    Kokkos::parallel_reduce("MLIAPDataKokkos::qsum", Kokkos::RangePolicy<DeviceType>(0, n),
+      KOKKOS_LAMBDA(const int i, double &sum) { sum += d_q(i); }, qsum);
+    const double qbar = global_mean(qsum, n);
+    Kokkos::parallel_for("MLIAPDataKokkos::neutralize", Kokkos::RangePolicy<DeviceType>(0, n),
+      KOKKOS_LAMBDA(const int i) { d_q(i) -= qbar; });
+    atomKK->modified(Device, Q_MASK);
+  } else {
+    // host execution: neutralize on the host copy and mark it as the current one
+    atomKK->modified(execution_space, Q_MASK);
+    atomKK->sync(Host, Q_MASK);
+    neutralize_charges(atomKK->k_q.view_hostkk().data(), n);
+    atomKK->modified(Host, Q_MASK);
+  }
+
+  // PPPMKokkos::qsum_qsq() syncs q to the host itself if the device copy is the current one
+  if (force->kspace) force->kspace->qsum_qsq(1);
 }
 
 /* ---------------------------------------------------------------------- */

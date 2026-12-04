@@ -27,6 +27,8 @@
 #include "mliap_unified_kokkos.h"
 #endif
 #include "error.h"
+#include "force.h"
+#include "kspace.h"
 #include "neigh_request.h"
 #include "lammps.h"
 #include "kokkos.h"
@@ -293,6 +295,9 @@ void PairMLIAPKokkos<DeviceType>::coeff(int narg, char **arg) {
   // set up model, descriptor, and mliap data structures
   model->init();
   descriptor->init();
+
+  // as in PairMLIAP::coeff(): kspace (LES charges) reads cutoff_coul via extract("cut_coul")
+  cutoff_coul = descriptor->cutmax;
 
   auto h_cutsq=k_cutsq.view_host();
   for (int itype=1; itype <= atom->ntypes; ++itype)
@@ -677,6 +682,21 @@ void PairMLIAPKokkos<DeviceType>::unpack_reverse_comm(int nv, int *idx, double *
 }
 
 template <class DeviceType>
+void PairMLIAPKokkos<DeviceType>::compute_kspace_response(int, int)
+{
+  if (!force->kspace) return;
+  // the view type behind "phi/kk" is that of the kspace style's own DeviceType
+  if (!force->kspace->kokkosable || force->kspace->execution_space != execution_space)
+    error->all(FLERR, "Pair style mliap/kk with charges (descriptor mtp) requires a KOKKOS kspace "
+               "style (pppm/kk) in the same execution space");
+  auto *pphi = (typename AT::t_double_1d *) force->kspace->extract("phi/kk");
+  if (!pphi)
+    error->all(FLERR, "Pair style mliap/kk with charges (descriptor mtp) requires a kspace style "
+               "that provides the per-atom potential (pppm/kk)");
+  compute_charge_response_forces(*pphi);
+}
+
+template <class DeviceType>
 void PairMLIAPKokkos<DeviceType>::compute_charge_response_forces(
     typename ArrayTypes<DeviceType>::t_double_1d d_phi)
 {
@@ -687,10 +707,28 @@ void PairMLIAPKokkos<DeviceType>::compute_charge_response_forces(
 
   MLIAPDataKokkos<DeviceType> *k_data = (MLIAPDataKokkos<DeviceType>*)(data);
 
-  mtp->compute_forces_from_coeffs(
-      k_data,
-      k_data->k_charge_betas,
-      d_phi);
+  // charges are q_raw - mean(q_raw) over the whole system (MLIAPData::neutralize_charges()), so
+  // the response needs phi - mean(phi) with the same global mean (see PairMLIAP's version)
+  const int n = k_data->nlistatoms;
+  k_data->k_iatoms.template sync<DeviceType>();
+  auto d_iatoms = k_data->k_iatoms.template view<DeviceType>();
+  double phi_sum = 0.0;
+  Kokkos::parallel_reduce("PairMLIAPKokkos::phibar", Kokkos::RangePolicy<DeviceType>(0, n),
+    KOKKOS_LAMBDA(const int ii, double &sum) { sum += d_phi(d_iatoms(ii)); }, phi_sum);
+  const double phibar = k_data->global_mean(phi_sum, n);
+
+  // shifted phi, in a buffer that is kept between calls: the force kernel only reads it at
+  // the list atoms, which are all written here
+  if (d_phis.extent(0) < d_phi.extent(0))
+    d_phis = typename AT::t_double_1d("PairMLIAPKokkos::phis", d_phi.extent(0));
+  auto d_phis_local = d_phis;
+  Kokkos::parallel_for("PairMLIAPKokkos::phishift", Kokkos::RangePolicy<DeviceType>(0, n),
+    KOKKOS_LAMBDA(const int ii) {
+      const int i = d_iatoms(ii);
+      d_phis_local(i) = d_phi(i) - phibar;
+    });
+
+  mtp->compute_forces_from_coeffs(k_data, k_data->k_charge_betas, d_phis);
 }
 
 

@@ -22,6 +22,8 @@ PairStyle(mliap,PairMLIAP);
 
 #include "pair.h"
 
+#include <vector>
+
 namespace LAMMPS_NS {
 
 class PairMLIAP : public Pair {
@@ -38,6 +40,7 @@ class PairMLIAP : public Pair {
   double memory_usage() override;
   void *extract(const char *str, int &iarg);
   void compute_charge_response_forces(double *phi);
+  void compute_kspace_response(int, int) override;
 
  protected:
   virtual void allocate();
@@ -47,6 +50,7 @@ class PairMLIAP : public Pair {
   class MLIAPData *data;
   bool is_child;
   double cutoff_coul;
+  std::vector<double> phi_shifted;    // phi - mean(phi) for the charge response force (reused)
 };
 
 }    // namespace LAMMPS_NS

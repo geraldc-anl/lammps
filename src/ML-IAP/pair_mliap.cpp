@@ -36,6 +36,7 @@
 #include "atom.h"
 #include "comm.h"
 #include "error.h"
+#include "kspace.h"
 #include "force.h"
 #include "info.h"
 #include "memory.h"
@@ -240,6 +241,10 @@ void PairMLIAP::settings(int narg, char ** arg)
 
   if (model == nullptr || descriptor == nullptr)
     error->all(FLERR,"Incomplete pair_style mliap setup: need model and descriptor, or unified");
+
+  // MTP descriptor: the model also predicts position-dependent charges (LES), whose response
+  // force needs the kspace potential, see compute_kspace_response()
+  kspace_response_flag = (dynamic_cast<MLIAPDescriptorMTP *>(descriptor) != nullptr) ? 1 : 0;
 }
 
 /* ----------------------------------------------------------------------
@@ -421,10 +426,29 @@ void *PairMLIAP::extract(const char *str, int &iarg)
   return nullptr;
 }
 
+void PairMLIAP::compute_kspace_response(int, int)
+{
+  if (!force->kspace) return;
+  auto *phi = (double *) force->kspace->extract("phi");
+  if (!phi)
+    error->all(FLERR, "Pair style mliap with charges (descriptor mtp) requires a kspace style that "
+               "provides the per-atom potential (pppm)");
+  compute_charge_response_forces(phi);
+}
+
 void PairMLIAP::compute_charge_response_forces(double *phi)
 {
     MLIAPDescriptorMTP *mtp = dynamic_cast<MLIAPDescriptorMTP *>(descriptor);
     if (!mtp) return;
 
-    mtp->compute_forces_from_coeffs(data, data->charge_betas, phi);
+    // The charges are q_i = q_raw_i - mean(q_raw), the mean taken over the whole system
+    // (MLIAPData::neutralize_charges()), and charge_betas = dq_raw_i/dB_i. Then
+    // sum_k phi_k dq_k/dR = sum_m (phi_m - mean(phi)) dq_raw_m/dR, with the same global mean.
+    const int n = data->nlistatoms;
+    const double phibar = data->global_list_mean(phi, n, data->iatoms);
+    phi_shifted.assign(atom->nlocal + atom->nghost, 0.0);    // keeps its memory between calls
+    for (int ii = 0; ii < n; ii++)
+      phi_shifted[data->iatoms[ii]] = phi[data->iatoms[ii]] - phibar;
+
+    mtp->compute_forces_from_coeffs(data, data->charge_betas, phi_shifted.data());
 }
