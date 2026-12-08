@@ -114,6 +114,10 @@ class PPPMKokkos : public PPPM, public KokkosBaseFFT {
   int timing_3d(int, double &) override;
   double memory_usage() override;
 
+  // public (as in KSpace), and required to be: CUDA does not allow a KOKKOS_LAMBDA inside a
+  // private or protected member function
+  void qsum_qsq(int warning_flag = 1) override;
+
 // NOLINTNEXTLINE
   KOKKOS_INLINE_FUNCTION
   void operator()(TagPPPM_setup1, const int&) const;
@@ -472,8 +476,6 @@ class PPPMKokkos : public PPPM, public KokkosBaseFFT {
   double estimate_ik_error(double, double, bigint) override;
   void compute_gf_denom() override;
   void compute_gf_ik() override;
-
-  void qsum_qsq(int warning_flag = 1) override;
 
   void particle_map() override;
   void make_rho() override;
