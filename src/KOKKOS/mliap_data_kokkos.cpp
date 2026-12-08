@@ -82,7 +82,7 @@ void MLIAPDataKokkos<DeviceType>::generate_neighdata(class NeighList *list_in, i
     memoryKK->destroy_kokkos(k_elems,elems);
     memoryKK->create_kokkos(k_elems, elems, nmax, "mliap_data:elems");  }
 
-  // clear gradforce and elems arrays
+  // clear gradforce array (elems is fully overwritten below)
 
   int nall = atom->nlocal + atom->nghost;
   nlocal = atom->nlocal;
@@ -92,7 +92,6 @@ void MLIAPDataKokkos<DeviceType>::generate_neighdata(class NeighList *list_in, i
     Kokkos::deep_copy(d_gradforce, 0.);
   }
   auto d_elems = k_elems.template view<DeviceType>();
-  Kokkos::deep_copy(d_elems, 0.);
 
   // grow arrays if necessary
 
@@ -194,7 +193,10 @@ void MLIAPDataKokkos<DeviceType>::generate_neighdata(class NeighList *list_in, i
     d_elems(i) = map(itype);
   });
 
-  modified(execution_space, NUMNEIGHS_MASK | IATOMS_MASK | IELEMS_MASK | ELEMS_MASK | JATOMS_MASK | PAIR_I_MASK | JELEMS_MASK | RIJ_MASK | IJ_MASK );
+  modified(execution_space,
+           NUMNEIGHS_MASK | IATOMS_MASK | IELEMS_MASK | ELEMS_MASK | JATOMS_MASK | PAIR_I_MASK |
+               JELEMS_MASK | RIJ_MASK | IJ_MASK,
+           true);
   eflag = eflag_in;
   vflag = vflag_in;
 }
@@ -229,7 +231,6 @@ void MLIAPDataKokkos<DeviceType>::grow_neigharrays() {
   auto x = atomKK->k_x.view<DeviceType>();
   auto type = atomKK->k_type.view<DeviceType>();
   auto d_cutsq=k_pairmliap->k_cutsq.template view<DeviceType>();
-  auto h_cutsq=k_pairmliap->k_cutsq.view_host();
   auto d_numneighs = k_numneighs.template view<DeviceType>();
   Kokkos::parallel_reduce(Kokkos::RangePolicy<DeviceType>(0,natomneigh), KOKKOS_LAMBDA (int ii, int &contrib) {
     const int i = d_ilist[ii];
@@ -253,7 +254,7 @@ void MLIAPDataKokkos<DeviceType>::grow_neigharrays() {
     d_numneighs(ii) = count;
     contrib += count;
   }, npairs);
-  modified(execution_space, NUMNEIGHS_MASK);
+  modified(execution_space, NUMNEIGHS_MASK, true);
 
   if (nneigh_max < npairs) {
     memoryKK->destroy_kokkos(k_jatoms,jatoms);

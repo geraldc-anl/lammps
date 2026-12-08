@@ -266,6 +266,8 @@ class KSpace : protected Pointers {
   double qsum, qsqsum, q2;
   double **gcons, **dgcons;    // accumulated per-atom energy/virial
 
+  void qsum_qsq_finish(double qsum_local, double qsqsum_local, int warning_flag);
+
   int evflag, evflag_atom;
   int eflag_either, eflag_global, eflag_atom, eflag_only;
   int vflag_either, vflag_global, vflag_atom;

@@ -309,6 +309,17 @@ void KSpace::qsum_qsq(int warning_flag)
     qsqsum_local += q[i]*q[i];
   }
 
+  qsum_qsq_finish(qsum_local, qsqsum_local, warning_flag);
+}
+
+/* ----------------------------------------------------------------------
+   second half of qsum_qsq(): combine this rank's sums of q and q^2 over all ranks,
+   set q2 and give error/warning if not charge neutral.  Split off so that a
+   child class can compute the local sums elsewhere (e.g. on a GPU).
+------------------------------------------------------------------------- */
+
+void KSpace::qsum_qsq_finish(double qsum_local, double qsqsum_local, int warning_flag)
+{
   MPI_Allreduce(&qsum_local,&qsum,1,MPI_DOUBLE,MPI_SUM,world);
   MPI_Allreduce(&qsqsum_local,&qsqsum,1,MPI_DOUBLE,MPI_SUM,world);
 

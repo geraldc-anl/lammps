@@ -307,6 +307,21 @@ void PPPMKokkos<DeviceType>::init()
 template<class DeviceType>
 void PPPMKokkos<DeviceType>::qsum_qsq(int warning_flag)
 {
+  // q is current on the device (e.g. neutralized there by the pair style, which does not sync
+  // it to the host): sum it on the device and skip the device-to-host copy
+  if ((execution_space == Device) && (!atomKK->k_q.need_sync_device())) {
+    auto d_q = atomKK->k_q.view<DeviceType>();
+    const int nlocal = atom->nlocal;
+    double qsum_local = 0.0;
+    double qsqsum_local = 0.0;
+    Kokkos::parallel_reduce("PPPMKokkos::qsum", Kokkos::RangePolicy<DeviceType>(0, nlocal),
+      KOKKOS_LAMBDA(const int i, double &sum) { sum += d_q(i); }, qsum_local);
+    Kokkos::parallel_reduce("PPPMKokkos::qsqsum", Kokkos::RangePolicy<DeviceType>(0, nlocal),
+      KOKKOS_LAMBDA(const int i, double &sum) { sum += d_q(i) * d_q(i); }, qsqsum_local);
+    qsum_qsq_finish(qsum_local, qsqsum_local, warning_flag);
+    return;
+  }
+
   if (atomKK->k_q.need_sync_host())
     atomKK->sync(Host, Q_MASK);
   KSpace::qsum_qsq(warning_flag);
