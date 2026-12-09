@@ -65,6 +65,7 @@ MLIAPData::MLIAPData(LAMMPS *lmp, int gradgradflag_in, int *map_in, class MLIAPM
   nlistatoms_max = 0;
   natomneigh_max = 0;
   nneigh_max = 0;
+  maxneighs_max = 0;
   nmax = 0;
   natomgamma_max = 0;
 }
@@ -232,6 +233,7 @@ void MLIAPData::grow_neigharrays()
   if (list->ghost == 1) natomneigh += list->gnum;
 
   int nneigh = 0;
+  int maxneighs_local = 0;
   for (int ii = 0; ii < natomneigh; ii++) {
     const int i = ilist[ii];
     const double xtmp = x[i][0];
@@ -254,12 +256,17 @@ void MLIAPData::grow_neigharrays()
       if (rsq < descriptor->cutsq[ielem][jelem]) ninside++;
     }
     nneigh += ninside;
+    if (ninside > maxneighs_local) maxneighs_local = ninside;
   }
+  maxneighs = maxneighs_local;
 
-  if (natomneigh > natomneigh_max || nneigh > nneigh_max) {
+  // grow lmp_firstneigh as [natomneigh][maxneighs] not [natomneigh][total nneigh]
+  if (natomneigh > natomneigh_max || maxneighs > maxneighs_max) {
     int grow1 = (natomneigh > natomneigh_max) ? natomneigh : natomneigh_max;
-    int grow2 = (nneigh > nneigh_max) ? nneigh : nneigh_max;
+    int grow2 = (maxneighs > maxneighs_max) ? maxneighs : maxneighs_max;
+    if (grow2 == 0) grow2 = 1; // avoid zero second dimension
     memory->grow(lmp_firstneigh, grow1, grow2, "MLIAPData:lmp_firstneigh");
+    if (maxneighs > maxneighs_max) maxneighs_max = maxneighs;
   }
 
   if (natomneigh > natomneigh_max) {
@@ -271,15 +278,12 @@ void MLIAPData::grow_neigharrays()
   }
 
   if (nneigh > nneigh_max) {
-    int grow_rows = (natomneigh > natomneigh_max) ? natomneigh : natomneigh_max;
-    int grow_cols = (nneigh > nneigh_max) ? nneigh : nneigh_max;
-    memory->grow(lmp_firstneigh, grow_rows, grow_cols, "MLIAPData:lmp_firstneigh");
     memory->grow(pair_i, nneigh, "MLIAPData:pair_i");
     memory->grow(jatoms, nneigh, "MLIAPData:jatoms");
     memory->grow(jelems, nneigh, "MLIAPData:jelems");
     memory->grow(rij, nneigh, 3, "MLIAPData:rij");
     if (gradgradflag == 0) memory->grow(graddesc, nneigh, ndescriptors, 3, "MLIAPData:graddesc");
-    if (nneigh > nneigh_max) nneigh_max = nneigh;
+    nneigh_max = nneigh;
   }
 }
 
@@ -309,7 +313,7 @@ double MLIAPData::memory_usage()
   bytes += (double) nneigh_max * sizeof(int);                     // pair_i
   bytes += (double) nneigh_max * sizeof(int);                     // jatoms
   bytes += (double) nneigh_max * sizeof(int);                     // jelems
-  bytes += (double) nneigh_max * natomneigh_max * sizeof(int);    // lmp_firstneigh
+  bytes += (double) natomneigh_max * maxneighs_max * sizeof(int); // lmp_firstneigh
   bytes += (double) nneigh_max * 3 * sizeof(double);              // rij"
 
   if (gradgradflag == 0)

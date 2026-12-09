@@ -75,6 +75,8 @@ class MLIAPData : protected Pointers {
   int *ielems;                   // element of each atom
   int *itypes;                   // LAMMPS type of each atom for external evaluators
   int nneigh_max;                // number of ij neighbors allocated
+  int maxneighs;                 // current max neighbors per atom inside cutoff
+  int maxneighs_max;             // allocated second dim for lmp_firstneigh
   int npairs;                    // number of ij neighbor pairs
   int *pair_i;                   // index of each i atom for each ij pair
   int *jatoms;                   // index of each neighbor
